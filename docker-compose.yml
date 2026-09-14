@@ -1,0 +1,39 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: hr_postgres_db
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password123
+      POSTGRES_DB: hr_analytics
+    ports:
+      - "5433:5432" # Expose on 5433 to avoid port clash with local windows postgres!
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  backend:
+    build: ./backend
+    container_name: hr_fastapi_backend
+    restart: always
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:password123@db:5432/hr_analytics
+      - SECRET_KEY=7b9e83b4c1a2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f6
+    depends_on:
+      - db
+
+  frontend:
+    build: ./frontend
+    container_name: hr_react_frontend
+    restart: always
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
