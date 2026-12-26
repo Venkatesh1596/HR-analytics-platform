@@ -5,6 +5,7 @@ from typing import List, Optional
 from datetime import date, datetime
 import io
 import os
+import tempfile
 import pandas as pd
 from fastapi.responses import StreamingResponse, FileResponse
 from app.etl import run_etl
@@ -282,7 +283,10 @@ def delete_employee(
     emp = db.query(Employee).filter(Employee.id == id).first()
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found")
-        
+    
+    # Nullify self-referential and reviewer foreign keys before deleting
+    db.query(Employee).filter(Employee.manager_id == id).update({Employee.manager_id: None})
+    db.query(PerformanceReview).filter(PerformanceReview.reviewer_id == id).update({PerformanceReview.reviewer_id: None})
     db.delete(emp)
     db.commit()
     
@@ -380,7 +384,24 @@ def get_segmentation(db: Session = Depends(get_db)):
 
 @router.get("/analytics/anomalies", response_model=List[AnomalyRecordOut])
 def get_anomalies(db: Session = Depends(get_db)):
-    return db.query(AnomalyRecord).all()
+    rows = db.query(AnomalyRecord, Employee.employee_code).join(
+        Employee, AnomalyRecord.employee_id == Employee.id
+    ).order_by(AnomalyRecord.detected_at.desc()).all()
+    results = []
+    for rec, emp_code in rows:
+        results.append(AnomalyRecordOut(
+            id=rec.id,
+            employee_id=rec.employee_id,
+            employee_code=emp_code,
+            metric_name=rec.metric_name,
+            value=rec.value,
+            method_used=rec.method_used,
+            score=rec.score,
+            description=rec.description,
+            status=rec.status,
+            detected_at=rec.detected_at,
+        ))
+    return results
 
 @router.post("/analytics/anomalies/detect")
 def trigger_anomaly_detection(db: Session = Depends(get_db), current_user: User = Depends(RoleChecker(["Super Admin", "HR Manager"]))):
@@ -555,16 +576,14 @@ def upload_dataset(
     if not file.filename.endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Only Excel (.xlsx) files are supported")
         
-    temp_file_path = "temp_uploaded_dataset.xlsx"
+    temp_file_path = None
     try:
-        with open(temp_file_path, "wb") as f:
-            f.write(file.file.read())
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as tmp:
+            tmp.write(file.file.read())
+            temp_file_path = tmp.name
             
         # Run ETL on the newly uploaded dataset
         run_etl(db, temp_file_path)
-        
-        if os.path.exists(temp_file_path):
-            os.remove(temp_file_path)
             
         new_count = db.query(Employee).count()
         return {
@@ -572,7 +591,8 @@ def upload_dataset(
             "records_imported": new_count
         }
     except Exception as e:
-        if os.path.exists(temp_file_path):
-            os.remove(temp_file_path)
         raise HTTPException(status_code=500, detail=f"Failed to process dataset: {str(e)}")
+    finally:
+        if temp_file_path and os.path.exists(temp_file_path):
+            os.remove(temp_file_path)
 

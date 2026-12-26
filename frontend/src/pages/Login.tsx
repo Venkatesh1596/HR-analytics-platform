@@ -2,6 +2,16 @@ import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { BarChart3, Lock, Mail, User, Shield, AlertCircle } from "lucide-react";
 import { motion } from "framer-motion";
+import { API_BASE_URL } from "../config";
+
+function formatApiError(err: any, fallback: string): string {
+  if (!err || !err.detail) return fallback;
+  if (typeof err.detail === "string") return err.detail;
+  if (Array.isArray(err.detail)) {
+    return err.detail.map((item: any) => item.msg || String(item)).join("; ");
+  }
+  return fallback;
+}
 
 export default function Login() {
   const navigate = useNavigate();
@@ -20,13 +30,13 @@ export default function Login() {
     setLoading(true);
 
     try {
-      const response = await fetch(`http://localhost:8000/api/auth/login?username=${encodeURIComponent(email)}&password=${encodeURIComponent(password)}`, {
+      const response = await fetch(`${API_BASE_URL}/api/auth/login?username=${encodeURIComponent(email)}&password=${encodeURIComponent(password)}`, {
         method: "POST",
       });
 
       if (!response.ok) {
         const err = await response.json();
-        throw new Error(err.detail || "Authentication failed");
+        throw new Error(formatApiError(err, "Authentication failed"));
       }
 
       const data = await response.json();
@@ -34,7 +44,7 @@ export default function Login() {
       localStorage.setItem("refresh_token", data.refresh_token);
 
       // Fetch user info
-      const meResponse = await fetch("http://localhost:8000/api/auth/me", {
+      const meResponse = await fetch(`${API_BASE_URL}/api/auth/me`, {
         headers: {
           Authorization: `Bearer ${data.access_token}`,
         },
@@ -59,7 +69,7 @@ export default function Login() {
     setLoading(true);
 
     try {
-      const response = await fetch("http://localhost:8000/api/auth/register", {
+      const response = await fetch(`${API_BASE_URL}/api/auth/register`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -74,7 +84,7 @@ export default function Login() {
 
       if (!response.ok) {
         const err = await response.json();
-        throw new Error(err.detail || "Registration failed");
+        throw new Error(formatApiError(err, "Registration failed"));
       }
 
       // Automatically log in

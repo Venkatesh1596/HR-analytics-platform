@@ -161,6 +161,7 @@ class EngagementSurveyOut(BaseModel):
 class AnomalyRecordOut(BaseModel):
     id: int
     employee_id: int
+    employee_code: Optional[str] = None
     metric_name: str
     value: float
     method_used: str

@@ -9,6 +9,7 @@ import {
   Play, RefreshCw, AlertTriangle, ShieldCheck 
 } from "lucide-react";
 import { motion } from "framer-motion";
+import { API_BASE_URL } from "../config";
 
 interface ClusterProfile {
   cluster_id: number;
@@ -54,19 +55,19 @@ export default function Analytics() {
       const headers = { Authorization: `Bearer ${token}` };
       
       if (activeTab === "eda") {
-        const res = await fetch("http://localhost:8000/api/analytics/eda", { headers });
+        const res = await fetch(`${API_BASE_URL}/api/analytics/eda`, { headers });
         if (res.ok) setEdaData(await res.json());
       } else if (activeTab === "segmentation") {
-        const res = await fetch("http://localhost:8000/api/analytics/segmentation", { headers });
+        const res = await fetch(`${API_BASE_URL}/api/analytics/segmentation`, { headers });
         if (res.ok) setSegData(await res.json());
       } else if (activeTab === "anomalies") {
-        const res = await fetch("http://localhost:8000/api/analytics/anomalies", { headers });
+        const res = await fetch(`${API_BASE_URL}/api/analytics/anomalies`, { headers });
         if (res.ok) setAnoms(await res.json());
       } else if (activeTab === "forecasting") {
-        const res = await fetch("http://localhost:8000/api/analytics/forecasting", { headers });
+        const res = await fetch(`${API_BASE_URL}/api/analytics/forecasting`, { headers });
         if (res.ok) setForecast(await res.json());
       } else if (activeTab === "retention") {
-        const res = await fetch("http://localhost:8000/api/analytics/retention", { headers });
+        const res = await fetch(`${API_BASE_URL}/api/analytics/retention`, { headers });
         if (res.ok) setRetention(await res.json());
       }
     } catch (e) {
@@ -83,14 +84,18 @@ export default function Analytics() {
   const triggerDetection = async () => {
     setDetectLoading(true);
     try {
-      const response = await fetch("http://localhost:8000/api/analytics/anomalies/detect", {
+      const response = await fetch(`${API_BASE_URL}/api/analytics/anomalies/detect`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` }
       });
       if (response.ok) {
-        alert("Isolation Forest anomaly scan complete.");
+        const result = await response.json();
+        alert(result.message || "Isolation Forest anomaly scan complete.");
         setActiveTab("anomalies");
         fetchTabDetails();
+      } else {
+        const err = await response.json().catch(() => ({}));
+        alert(err.detail || "Unable to run anomaly detection.");
       }
     } catch (e) {
       console.error(e);
@@ -151,7 +156,7 @@ export default function Analytics() {
         <div className="space-y-6">
           
           {/* 1. EDA TAB */}
-          {activeTab === "eda" && edaData && (
+          {activeTab === "eda" && edaData?.salary_distribution && edaData?.correlation && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
               {/* Salary Brackets */}
               <div className="glass-card p-6">
@@ -186,37 +191,47 @@ export default function Analytics() {
               </div>
 
               {/* Correlation Grid */}
-              <div className="glass-card p-6 lg:col-span-2">
+              <div className="glass-card p-6 lg:col-span-2 overflow-x-auto">
                 <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 mb-4">Metric Correlation Heatmap</h3>
-                <div className="grid grid-cols-6 gap-2 text-center text-[10px] font-semibold font-mono">
-                  {/* Heatmap headers */}
-                  {Array.from(new Set(edaData.correlation.map((c: any) => c.x))).map((header: any) => (
-                    <div key={header} className="p-2 border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 rounded-lg truncate text-[9px] uppercase">
-                      {header}
+                {(() => {
+                  const labels = Array.from(new Set(edaData.correlation.map((c: any) => c.x))) as string[];
+                  return (
+                    <div className="grid gap-2 text-center text-[10px] font-semibold font-mono min-w-[640px]" style={{ gridTemplateColumns: `repeat(${labels.length + 1}, minmax(0, 1fr))` }}>
+                      <div className="p-2" />
+                      {labels.map((header) => (
+                        <div key={header} className="p-2 border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 rounded-lg truncate text-[9px] uppercase">
+                          {header}
+                        </div>
+                      ))}
+                      {labels.map((rowLabel) => (
+                        <React.Fragment key={rowLabel}>
+                          <div className="p-2 border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 rounded-lg flex items-center justify-center text-[9px] uppercase truncate">
+                            {rowLabel}
+                          </div>
+                          {labels.map((colLabel) => {
+                            const cell = edaData.correlation.find((c: any) => c.x === rowLabel && c.y === colLabel);
+                            const value = cell ? cell.value : 0;
+                            let color = "bg-slate-100 dark:bg-slate-900 text-slate-500";
+                            if (value > 0.3) color = "bg-blue-500/20 text-blue-500 border border-blue-500/30";
+                            if (value < -0.3) color = "bg-rose-500/20 text-rose-500 border border-rose-500/30";
+                            if (value === 1.0) color = "bg-primary text-primary-foreground";
+                            return (
+                              <div key={`${rowLabel}-${colLabel}`} className={`p-3 rounded-lg flex flex-col justify-center items-center h-14 ${color}`}>
+                                <span className="text-xs font-bold">{value}</span>
+                              </div>
+                            );
+                          })}
+                        </React.Fragment>
+                      ))}
                     </div>
-                  ))}
-                  
-                  {/* Heatmap cells */}
-                  {edaData.correlation.map((cell: any, i: number) => {
-                    const absVal = Math.abs(cell.value);
-                    let color = "bg-slate-100 dark:bg-slate-900 text-slate-500";
-                    if (cell.value > 0.3) color = "bg-blue-500/20 text-blue-500 border border-blue-500/30";
-                    if (cell.value < -0.3) color = "bg-rose-500/20 text-rose-500 border border-rose-500/30";
-                    if (cell.value === 1.0) color = "bg-primary text-primary-foreground";
-                    
-                    return (
-                      <div key={i} className={`p-3 rounded-lg flex flex-col justify-center items-center h-16 ${color}`}>
-                        <span className="text-xs font-bold">{cell.value}</span>
-                      </div>
-                    );
-                  })}
-                </div>
+                  );
+                })()}
               </div>
             </div>
           )}
 
           {/* 2. SEGMENTATION TAB */}
-          {activeTab === "segmentation" && segData && (
+          {activeTab === "segmentation" && segData?.profiles && (
             <div className="space-y-6">
               
               {/* Cluster Profiles Grid */}
@@ -230,7 +245,7 @@ export default function Analytics() {
                         </span>
                         <span className="text-xs font-semibold text-slate-400">{p.percentage.toFixed(1)}% of staff</span>
                       </div>
-                      <h4 className="font-extrabold text-sm text-slate-800 dark:text-slate-100 mb-4 truncate">{p.name}</h4>
+                      <h4 className="font-extrabold text-sm text-slate-800 dark:text-slate-100 mb-4 truncate" title={p.name}>{p.name}</h4>
                       
                       <div className="space-y-2 text-xs text-slate-400">
                         <div className="flex justify-between">
@@ -264,22 +279,36 @@ export default function Analytics() {
 
               {/* 2D Clustering Scatter Chart */}
               <div className="glass-card p-6">
-                <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 mb-4">Cluster Scatter Plot (Salary vs Engagement)</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400">Cluster Scatter Plot (Salary vs Engagement)</h3>
+                  {segData.outliers_excluded_from_plot > 0 && (
+                    <span className="text-[11px] text-amber-500">
+                      {segData.outliers_excluded_from_plot} extreme salary outlier(s) excluded from plot scale (see Anomaly Registry)
+                    </span>
+                  )}
+                </div>
                 <div className="h-96 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <ScatterChart margin={{ top: 20, right: 20, bottom: 20, left: 20 }}>
                       <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-                      <XAxis type="number" dataKey="salary" name="Salary" unit="$" stroke="#A0AEC0" />
+                      <XAxis type="number" dataKey="salary" name="Salary" unit="$" stroke="#A0AEC0" tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
                       <YAxis type="number" dataKey="engagement_score" name="Engagement" unit="%" stroke="#A0AEC0" />
                       <ZAxis type="number" range={[40, 40]} />
                       <Tooltip cursor={{ strokeDasharray: '3 3' }} />
                       <Legend />
-                      <Scatter name="Employees" data={segData.plot_data} fill="#8884d8">
-                        {segData.plot_data.map((entry: any, index: number) => {
-                          const colors = ["#4299e1", "#e53e3e", "#319795", "#d69e2e"];
-                          return <Cell key={`cell-${index}`} fill={colors[entry.cluster % colors.length]} />;
-                        })}
-                      </Scatter>
+                      {segData.profiles.map((p: ClusterProfile) => {
+                        const colors = ["#4299e1", "#e53e3e", "#319795", "#d69e2e"];
+                        const clusterPoints = segData.plot_data.filter((d: any) => d.cluster === p.cluster_id);
+                        if (clusterPoints.length === 0) return null;
+                        return (
+                          <Scatter
+                            key={p.cluster_id}
+                            name={p.name}
+                            data={clusterPoints}
+                            fill={colors[p.cluster_id % colors.length]}
+                          />
+                        );
+                      })}
                     </ScatterChart>
                   </ResponsiveContainer>
                 </div>
@@ -355,7 +384,7 @@ export default function Analytics() {
           )}
 
           {/* 4. FORECASTING TAB */}
-          {activeTab === "forecasting" && forecast && (
+          {activeTab === "forecasting" && forecast?.history?.length > 0 && forecast?.forecast?.length > 0 && (
             <div className="space-y-6">
               
               {/* Executive Forecasting KPI */}
@@ -404,7 +433,7 @@ export default function Analytics() {
           )}
 
           {/* 5. RETENTION HEATMAP TAB */}
-          {activeTab === "retention" && retention && (
+          {activeTab === "retention" && retention?.quarters && retention?.matrix && (
             <div className="glass-card p-6 space-y-4">
               <div>
                 <h3 className="text-base font-bold text-slate-800 dark:text-slate-100">Cohort Retention Heatmap</h3>

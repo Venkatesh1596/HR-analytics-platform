@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.routes import router
 from app.database import engine, Base, SessionLocal
 from app.etl import run_etl
+from app.models import Employee
 import os
 
 app = FastAPI(title="HR Analytics & Turnover Prediction Platform", version="1.0.0")
@@ -25,14 +26,17 @@ def startup_event():
     # Initialize DB tables
     Base.metadata.create_all(bind=engine)
     
-    # Auto-seed if database is empty
+    # Auto-seed only if database is empty
     db = SessionLocal()
     try:
-        excel_path = r"C:\Users\venkatesh\Downloads\Master_HumanResources&_Recruitment_Data.xlsx"
-        if os.path.exists(excel_path):
-            run_etl(db, excel_path)
+        if db.query(Employee).count() == 0:
+            excel_path = r"C:\Users\venkatesh\Downloads\Master_HumanResources&_Recruitment_Data.xlsx"
+            if os.path.exists(excel_path):
+                run_etl(db, excel_path)
+            else:
+                print(f"Warning: Master HR excel dataset not found at {excel_path}. Skipping ETL auto-seed.")
         else:
-            print(f"Warning: Master HR excel dataset not found at {excel_path}. Skipping ETL auto-seed.")
+            print("Database already populated. Skipping startup ETL auto-seed.")
     except Exception as e:
         print("ETL Seeding failed during startup:", e)
     finally:

@@ -1,14 +1,18 @@
 import React, { useState, useEffect, useRef } from "react";
 import { AgGridReact } from "ag-grid-react";
+import { ModuleRegistry, AllCommunityModule } from "ag-grid-community";
 import type { ColDef } from "ag-grid-community";
 import { 
   Search, Plus, Filter, Trash2, Edit2, ShieldAlert,
   ChevronLeft, ChevronRight, X, AlertTriangle 
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { API_BASE_URL } from "../config";
 
 import "ag-grid-community/styles/ag-grid.css";
 import "ag-grid-community/styles/ag-theme-alpine.css";
+
+ModuleRegistry.registerModules([AllCommunityModule]);
 
 interface EmployeeRecord {
   id: number;
@@ -71,8 +75,8 @@ export default function Directory() {
 
   const fetchFilters = async () => {
     try {
-      const dResponse = await fetch("http://localhost:8000/api/departments");
-      const dgResponse = await fetch("http://localhost:8000/api/designations");
+      const dResponse = await fetch(`${API_BASE_URL}/api/departments`);
+      const dgResponse = await fetch(`${API_BASE_URL}/api/designations`);
       if (dResponse.ok) setDepartments(await dResponse.json());
       if (dgResponse.ok) setDesignations(await dgResponse.json());
     } catch (e) {
@@ -83,7 +87,7 @@ export default function Directory() {
   const fetchEmployees = async () => {
     setLoading(true);
     try {
-      let url = `http://localhost:8000/api/employees?page=${page}&limit=25&sort_by=employee_code`;
+      let url = `${API_BASE_URL}/api/employees?page=${page}&limit=25&sort_by=employee_code`;
       if (search) url += `&search=${encodeURIComponent(search)}`;
       if (deptFilter) url += `&department_id=${deptFilter}`;
       if (statusFilter) url += `&status=${statusFilter}`;
@@ -97,6 +101,11 @@ export default function Directory() {
         const json = await response.json();
         setEmployees(json.items);
         setTotal(json.total);
+      } else if (response.status === 401) {
+        localStorage.removeItem("token");
+        localStorage.removeItem("refresh_token");
+        localStorage.removeItem("user");
+        window.location.href = "/login";
       }
     } catch (e) {
       console.error(e);
@@ -116,7 +125,7 @@ export default function Directory() {
   const handleDelete = async (id: number) => {
     if (!window.confirm("Are you sure you want to delete this employee? This action is permanent.")) return;
     try {
-      const response = await fetch(`http://localhost:8000/api/employees/${id}`, {
+      const response = await fetch(`${API_BASE_URL}/api/employees/${id}`, {
         method: "DELETE",
         headers: {
           Authorization: `Bearer ${token}`
@@ -149,7 +158,9 @@ export default function Directory() {
     
     // Find department/designation match IDs
     const matchedDept = departments.find(d => d.name === emp.department);
-    const matchedDesg = designations.find(dg => dg.title === emp.job_role);
+    const matchedDesg = designations.find(
+      dg => dg.title === emp.job_role && (!matchedDept || dg.department_id === matchedDept.id)
+    );
     setDeptId(matchedDept ? matchedDept.id : "");
     setDesgId(matchedDesg ? matchedDesg.id : "");
     
@@ -196,7 +207,7 @@ export default function Directory() {
     try {
       let response;
       if (editingEmp) {
-        response = await fetch(`http://localhost:8000/api/employees/${editingEmp.id}`, {
+        response = await fetch(`${API_BASE_URL}/api/employees/${editingEmp.id}`, {
           method: "PUT",
           headers: {
             "Content-Type": "application/json",
@@ -205,7 +216,7 @@ export default function Directory() {
           body: JSON.stringify(payload)
         });
       } else {
-        response = await fetch("http://localhost:8000/api/employees", {
+        response = await fetch(`${API_BASE_URL}/api/employees`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -364,6 +375,7 @@ export default function Directory() {
         <div className="ag-theme-alpine-dark w-full h-[580px]">
           <AgGridReact
             ref={gridRef}
+            theme="legacy"
             rowData={employees}
             columnDefs={columnDefs}
             rowHeight={48}
@@ -508,6 +520,19 @@ export default function Directory() {
                       required 
                       value={salary} 
                       onChange={e => setSalary(Number(e.target.value))}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl py-2 px-3 text-sm focus:border-primary outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Age</label>
+                    <input 
+                      type="number" 
+                      min={18}
+                      max={75}
+                      required 
+                      value={age} 
+                      onChange={e => setAge(Number(e.target.value))}
                       className="w-full bg-slate-900 border border-slate-800 rounded-xl py-2 px-3 text-sm focus:border-primary outline-none"
                     />
                   </div>

@@ -40,7 +40,7 @@ def get_employee_dataframe(db: Session) -> pd.DataFrame:
         # Get latest survey for each employee
         latest_surveys = surveys.sort_values("survey_date").groupby("employee_id").last().reset_index()
         df = df.merge(latest_surveys[["employee_id", "engagement_score", "job_satisfaction", "work_life_balance"]], 
-                      left_on="id", right_on="employee_id", how="left")
+                      left_on="id", right_on="employee_id", how="left").drop(columns=["employee_id"], errors="ignore")
     else:
         df["engagement_score"] = 70.0
         df["job_satisfaction"] = 3.0
@@ -51,7 +51,7 @@ def get_employee_dataframe(db: Session) -> pd.DataFrame:
     if not perf.empty:
         latest_perf = perf.sort_values("review_date").groupby("employee_id").last().reset_index()
         df = df.merge(latest_perf[["employee_id", "performance_rating"]], 
-                      left_on="id", right_on="employee_id", how="left")
+                      left_on="id", right_on="employee_id", how="left").drop(columns=["employee_id"], errors="ignore")
     else:
         df["performance_rating"] = 3
         
@@ -120,23 +120,16 @@ def get_behavioral_segmentation(db: Session, n_clusters: int = 4):
     kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
     df["cluster"] = kmeans.fit_predict(X_scaled)
     
-    # Compute cluster profiles
+    # Compute cluster profiles and label them dynamically from actual stats
+    median_salary = float(df["salary"].median())
     profiles = []
-    centroids = scaler.inverse_transform(kmeans.cluster_centers_)
+    used_names = set()
     
-    cluster_names = {
-        0: "High-Flyers (Satisfied, High Salary)",
-        1: "Flight Risks (Low Satisfaction & Engagement)",
-        2: "Steady Contributors (Average tenure, Moderate Salary)",
-        3: "New Joiners (Low Tenure, Moderate Salary)"
-    }
-    
-    # We will dynamically label them based on centroids to ensure accuracy, but let's do a quick mapping
+    raw_stats = []
     for c_id in range(n_clusters):
         c_df = df[df["cluster"] == c_id]
-        profile = {
+        raw_stats.append({
             "cluster_id": c_id,
-            "name": cluster_names.get(c_id, f"Cluster {c_id}"),
             "count": int(len(c_df)),
             "percentage": float(len(c_df) / len(df) * 100),
             "avg_age": float(c_df["age"].mean()),
@@ -145,19 +138,46 @@ def get_behavioral_segmentation(db: Session, n_clusters: int = 4):
             "avg_satisfaction": float(c_df["job_satisfaction"].mean()),
             "avg_tenure": float(c_df["tenure_years"].mean()),
             "attrition_rate": float((c_df["attrition"] == "Yes").mean() * 100)
-        }
-        profiles.append(profile)
+        })
+    
+    def pick_name(s):
+        if s["avg_salary"] > max(500000.0, median_salary * 5) or s["avg_salary"] < 0:
+            name = "Salary Outliers (Review Required)"
+        elif s["attrition_rate"] >= 40 or (s["avg_satisfaction"] < 2.5 and s["avg_engagement"] < 60):
+            name = "Flight Risks (Low Satisfaction)"
+        elif s["avg_engagement"] >= 75 and s["attrition_rate"] < 20:
+            name = "High-Engagement Champions"
+        elif s["avg_satisfaction"] >= 3.8:
+            name = "Satisfied Core Staff"
+        elif s["avg_tenure"] < 3.0:
+            name = "New Joiners (Low Tenure)"
+        else:
+            name = "Steady Contributors"
+        if name in used_names:
+            name = f"{name} #{s['cluster_id']}"
+        used_names.add(name)
+        return name
+    
+    for s in raw_stats:
+        profiles.append({
+            **s,
+            "name": pick_name(s)
+        })
         
     # Map employees to their clusters
     employees_clustered = df[["employee_code", "first_name", "last_name", "department", "job_role", "cluster"]].head(100).to_dict(orient="records")
     
-    # Project data to 2D using simple calculations (e.g. Salary vs Engagement) for plotting
-    plot_data = df[["employee_code", "salary", "engagement_score", "cluster", "first_name", "last_name"]].sample(n=min(500, len(df)), random_state=42).to_dict(orient="records")
+    # Filter extreme salary outliers for readable 2D scatter plot (outliers still remain in profiles & Anomaly Registry)
+    plot_source = df[(df["salary"] >= 0) & (df["salary"] <= 500000)]
+    if plot_source.empty:
+        plot_source = df
+    plot_data = plot_source[["employee_code", "salary", "engagement_score", "cluster", "first_name", "last_name"]].sample(n=min(500, len(plot_source)), random_state=42).to_dict(orient="records")
     
     return {
         "profiles": profiles,
         "employees": employees_clustered,
-        "plot_data": plot_data
+        "plot_data": plot_data,
+        "outliers_excluded_from_plot": int(len(df) - len(plot_source))
     }
 
 def run_multivariate_anomaly_detection(db: Session):
@@ -195,6 +215,12 @@ def get_forecasts(db: Session, forecast_days: int = 90):
     df = get_employee_dataframe(db)
     if df.empty:
         return {}
+    
+    # Exclude anomalous future hire dates from historical time series
+    today = datetime.now().date()
+    df = df[df["hire_date"] <= today].copy()
+    if df.empty:
+        return {}
         
     # Group employees by hire month to generate history
     df["hire_month"] = pd.to_datetime(df["hire_date"]).dt.to_period("M")
@@ -203,13 +229,13 @@ def get_forecasts(db: Session, forecast_days: int = 90):
     hires_by_month = df.groupby("hire_month").size().rename("hires")
     
     # Let's mock a termination series to show net changes.
-    # For simplicity, let's distribute terminations across the last 2 years for inactive employees
-    inactive_df = df[df["status"] == "Inactive"]
+    # For simplicity, let's distribute terminations deterministically across hire dates for inactive employees
+    inactive_df = df[df["status"] == "Inactive"].copy()
     if not inactive_df.empty:
-        # Mock departure date: 1 to 3 years after hire date (capped at today)
+        rng = random.Random(42)
         today = datetime.now().date()
         inactive_df["departure_date"] = inactive_df["hire_date"].apply(
-            lambda x: min(today, x + timedelta(days=random.randint(180, 1000)))
+            lambda x: min(today, x + timedelta(days=rng.randint(180, 1000)))
         )
         inactive_df["departure_month"] = pd.to_datetime(inactive_df["departure_date"]).dt.to_period("M")
         deps_by_month = inactive_df.groupby("departure_month").size().rename("terminations")
@@ -292,6 +318,12 @@ def get_cohort_retention(db: Session):
     df = get_employee_dataframe(db)
     if df.empty:
         return {}
+    
+    # Exclude anomalous future hire dates from retention cohorts
+    today = datetime.now().date()
+    df = df[df["hire_date"] <= today].copy()
+    if df.empty:
+        return {}
         
     # Convert hire_date to datetime
     df["hire_date"] = pd.to_datetime(df["hire_date"])
@@ -299,10 +331,10 @@ def get_cohort_retention(db: Session):
     # Cohort group: Hire Year-Quarter (e.g. 2023-Q1)
     df["cohort"] = df["hire_date"].dt.to_period("Q").astype(str)
     
-    # Tenure in quarters
-    today = datetime.now().date()
+    # Tenure in quarters (deterministic seed for reproducible retention rates)
+    rng = random.Random(42)
     df["departure_date"] = df.apply(
-        lambda r: today if r["status"] == "Active" else (r["hire_date"].date() + timedelta(days=random.randint(180, 1000))),
+        lambda r: today if r["status"] == "Active" else (r["hire_date"].date() + timedelta(days=rng.randint(180, 1000))),
         axis=1
     )
     df["departure_date"] = pd.to_datetime(df["departure_date"])

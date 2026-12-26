@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { ResponsiveContainer, BarChart as RechartsBarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import { motion } from "framer-motion";
+import { API_BASE_URL } from "../config";
 
 interface SummaryData {
   total_employees: number;
@@ -35,7 +36,7 @@ export default function Dashboard() {
 
     setUploading(true);
     try {
-      const response = await fetch("http://localhost:8000/api/analytics/upload", {
+      const response = await fetch(`${API_BASE_URL}/api/analytics/upload`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`
@@ -56,20 +57,21 @@ export default function Dashboard() {
       alert("Error uploading dataset.");
     } finally {
       setUploading(false);
+      e.target.value = "";
     }
   };
 
   const fetchData = async () => {
     setLoading(true);
     try {
-      const response = await fetch("http://localhost:8000/api/analytics/summary", {
+      const response = await fetch(`${API_BASE_URL}/api/analytics/summary`, {
         headers: {
           Authorization: `Bearer ${token}`
         }
       });
       if (response.ok) {
         const json = await response.json();
-        setData(json);
+        setData(json && json.departments ? json : null);
       }
     } catch (e) {
       console.error("Failed fetching dashboard summary:", e);
@@ -85,7 +87,7 @@ export default function Dashboard() {
   const handleExport = async (format: "csv" | "excel" | "pdf") => {
     setExportLoading(format);
     try {
-      const response = await fetch(`http://localhost:8000/api/reports/export?format=${format}`, {
+      const response = await fetch(`${API_BASE_URL}/api/reports/export?format=${format}`, {
         headers: {
           Authorization: `Bearer ${token}`
         }
@@ -107,11 +109,26 @@ export default function Dashboard() {
     }
   };
 
-  if (loading || !data) {
+  if (loading) {
     return (
       <div className="h-[70vh] flex flex-col items-center justify-center gap-4">
         <RefreshCw className="w-8 h-8 text-primary animate-spin" />
         <p className="text-sm text-slate-400">Loading Executive metrics...</p>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="h-[70vh] flex flex-col items-center justify-center gap-4 text-center">
+        <p className="text-sm text-slate-400">No dataset available yet. Upload an Excel (.xlsx) file or check backend connectivity.</p>
+        <button
+          onClick={fetchData}
+          className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold flex items-center gap-2"
+        >
+          <RefreshCw className="w-4 h-4" />
+          Retry
+        </button>
       </div>
     );
   }
